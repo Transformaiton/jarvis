@@ -1,379 +1,212 @@
-# J.A.R.V.I.S.
+# Jarvis by Transformaiton.com
 
-A browser voice assistant with an Iron Man holographic interface. Say
-**"Hey Jarvis"**, he wakes, listens, and does real things through your tools —
-searches the web, generates images, drives your phone, reads your mail. The face
-is a web page (React + Vite + Three.js + custom GLSL). The brain is Claude Code,
-run headless as a library.
+Jarvis is a voice assistant for the work you already do at a desk. You open it in Chrome or Edge, click **INITIALISE**, and say **“Hey Jarvis.”** The page is the face: a holographic heads-up display. The brain is [Claude Code](https://docs.claude.com/en/docs/claude-code), running on your computer through a small local bridge. It can look things up, talk through a task, and — only after you turn on the matching switches — use tools already attached to your Claude account, including mail and calendars.
 
-**The only subscription you need is Claude Code.** No API keys, no OpenAI
-account, no cloud bill — the brain runs on your existing Claude Code login, and
-the heavy work (the model itself) runs on Anthropic's servers, so even a low-end
-laptop only has to draw the interface. **ElevenLabs is an optional add-on** that
-gives JARVIS a much better voice and sharper hearing; without it he speaks and
-listens through the browser's own speech, and everything still works.
+[Transformaiton.com](https://transformaiton.com/) shares this tool with small-business customers. The application code is the MIT-licensed project by Aditya Dewaskar. We changed the customer documentation and corrected one commented default in `.env.example` so it matches the bridge. See [Credits and licence](#credits-and-licence).
 
----
+![Jarvis on standby, with the reactor ring, a Web systems badge, and the prompt “hey jarvis, search for the best coffee near me”](docs/images/standby.png)
+
+*Captured from this copy while it was running: `npm run dev` on port 5173 and `npm run bridge` on port 8787. The suggestion line is the app’s own rotating prompt, not a completed search. No Claude answer is shown, because this capture had no Claude Code login. The signal meter moved because the capture browser supplied a test microphone.*
+
+## What it does
+
+Two programs run on your machine.
+
+| Part | What you run | What it is |
+|---|---|---|
+| The face | `npm run dev` (or `npm start`, which starts both) | A web page at http://localhost:5173. Wake word, microphone, speech, and the display. |
+| The brain | `npm run bridge` | A Node process on `127.0.0.1:8787`. It starts Claude Code headless and applies a permission gate before any tool runs. |
+
+You talk to the page. The page talks to the bridge over a WebSocket on your own computer. Claude Code calls Anthropic’s model (`claude-opus-5` at effort `high`, unless you override `JARVIS_MODEL` and `JARVIS_EFFORT`). Search, page reading, and any connected tools happen from that bridge, under the rules in [Safety](#safety-before-you-connect-mail-or-a-calendar).
+
+With no extra accounts, Jarvis can still hold a spoken conversation and use Claude’s built-in web search and page fetch. Mail, calendars, a signed-in browser, image generators, and a phone are optional and stay off until you connect them.
+
+## Ways a small business can use it
+
+These are tasks the software can actually attempt. Each one names what has to be connected first.
+
+**Works with Claude Code alone**
+
+- Ask for a short briefing from the public web: the weather, overnight news, or a page you name.
+- Talk through a reply. You speak the situation, Jarvis drafts a few sentences, and you send the email yourself.
+- Practise a customer call, a quote chase, or an awkward conversation out loud.
+- Ask it to summarise a public article or a block of text you read aloud.
+
+**Needs an extra connection, still read-only until you enable writes**
+
+- “What’s on my calendar tomorrow?” and “Summarise what’s in my inbox.” These need the mail or calendar connector on your Claude account, plus `JARVIS_ACCOUNT_CONNECTORS=1`. In the default setup those connectors are excluded.
+- “Open my GitHub notifications” or “read this dashboard.” Browser control needs Chrome with the Claude browser extension. Reading a page can run while writes are off. Clicking and typing need writes enabled.
+- “Generate an image of …” needs an image tool you have already configured in Claude Code, such as `higgsfield` or `openrouter-image`, and that vendor’s own account.
+
+**Needs writes, which means the assistant can change things**
+
+- Sending email, creating or moving calendar events, tapping a phone, installing software, or paying. Start that mode only with `npm run bridge:writes` or `npm start -- --writes`. Read the safety section before you do.
+
+The rotating prompts on the standby screen (“what’s on my calendar tomorrow”, “summarise what’s in my inbox”, and the others) are examples of how to phrase a request. They succeed only when the matching tool is connected.
 
 ## Requirements
 
-**In one line:** a Claude Code subscription, plus two free things every computer
-can have — Node.js and Chrome. That's the whole list.
+### Hardware
 
-- **Claude Code, installed and logged in** — this is the only account you need.
-  Install it with the official method — `npm install -g @anthropic-ai/claude-code`,
-  or the platform installer at <https://docs.claude.com/en/docs/claude-code> —
-  then run `claude` once and complete login. The bridge reuses that login. **No
-  API key**, and usage is billed to your existing Claude account.
-- **Node.js 20 or newer** — free, one installer from <https://nodejs.org>. This
-  is a Node web app, so it is the one unavoidable tool.
-- **Google Chrome or Microsoft Edge**, in a **real browser window** — not an
-  embedded preview pane. Preview panes (including the one inside editors and
-  Claude Code) block microphone access, so the page loads and looks right but
-  never hears you. JARVIS also needs WebGL, which these browsers provide.
-- **Optional: an ElevenLabs API key** — a good add-on, not a requirement. It
-  gives a better voice and sharper transcription; the free tier is plenty for a
-  demo. Without it, everything runs on the browser's own speech.
+- A computer with a microphone, and speakers or headphones. Windows, macOS, and Linux all use the same install commands below.
+- A normal laptop is enough to draw the page. The language model runs on Anthropic’s servers, not on a GPU in your machine.
+- **Google Chrome or Microsoft Edge**, in a normal browser window. The page needs WebGL, which those browsers provide. An embedded preview inside an editor blocks the microphone: the page looks alive and never hears you.
+- An internet connection, so the bridge can reach Claude.
+- Optional: a webcam. It stays off until you press **G**.
+- Optional, only if you turn on the Kokoro voice: a browser with WebGPU. That voice is off by default.
 
-Run `npm run setup` after cloning and it checks all of this for you, in plain
-language.
+### Accounts and API keys
 
----
+| Account or key | Required? | What it is for |
+|---|---|---|
+| **Claude Code, installed and logged in** | Yes, for the normal setup | The brain. The bridge reuses that login. You do not put an Anthropic API key in the project for this mode. Usage is billed to that Claude account. Install with `npm install -g @anthropic-ai/claude-code` or the installer at <https://docs.claude.com/en/docs/claude-code>, then run `claude` once and finish login. |
+| **Node.js 20 or newer** | Yes | Runs the page and the bridge. Free from <https://nodejs.org>. |
+| **Chrome or Edge** | Yes | The window you talk to. |
+| **ElevenLabs API key** (`ELEVENLABS_API_KEY`) | No | A more natural voice and ElevenLabs Scribe transcription. Without it, the browser’s own speech is used. Audio for those calls goes to `api.elevenlabs.io`. |
+| **Claude account connectors** (mail, drive, calendar, and others you attached at claude.ai) | No | Off until `JARVIS_ACCOUNT_CONNECTORS=1`. They are the connectors on the Claude account, not a password stored in this repository. |
+| **MCP servers in `~/.claude.json`** | No | Search, images, phone, and other tools you already configured for Claude Code. Each one uses that vendor’s own key. Limit the list with `JARVIS_MCP_SERVERS`. |
+| **Anthropic API key** (`VITE_ANTHROPIC_API_KEY`) | No | Direct mode only (`VITE_BACKEND=direct`). The key is compiled into the page. Keep that mode on your own machine. |
+| **Picovoice** | No | You do not need a Picovoice account. A key setting exists in the source and is not wired to the wake-word loop. “Hey Jarvis” uses the browser’s speech recognition. |
+
+Full key-by-key notes are in [docs/INSTALL.md](docs/INSTALL.md#accounts-and-api-keys).
+
+### Costs
+
+This repository does not charge a fee and does not add a subscription of its own.
+
+- **Claude Code** is the cost of the brain in the normal setup. Anthropic sets that plan’s price. Check their current plans before you rely on it for a workday. Every question, and every tool result the model reads (including an email it opened), is sent to Anthropic through your Claude login.
+- **ElevenLabs**, if you add a key, bills on their account. The project notes that their free tier is enough to try the voice.
+- **Optional tools** (web-search APIs, image generators, Zapier, a phone bridge, and the rest) bill on those vendors’ accounts. Leave them unconfigured and Jarvis simply does not have them.
+- **Browser speech**, the default when ElevenLabs is absent, uses Chrome or Edge’s speech recognition. In Chrome that audio is processed by Google’s speech service. There is no separate invoice from this project for that.
+- **Direct mode**, if you switch it on, is pay-as-you-go Anthropic API usage, and the key sits in the browser bundle. The bridge mode above is the one to use.
+- **Kokoro**, if you set `VITE_TTS_ENGINE=kokoro`, downloads the on-device model `onnx-community/Kokoro-82M-v1.0-ONNX` (about 86 MB) once. No API key. It is slower than the system voice, which is why it is not the default.
+
+## Install
+
+1. Install **Node.js 20 or newer** from <https://nodejs.org>.
+2. Install **Claude Code** and log in once:
+
+   ```bash
+   npm install -g @anthropic-ai/claude-code
+   claude
+   ```
+
+   The second command is where you complete login. If the global install fails on permissions, use the platform installer at <https://docs.claude.com/en/docs/claude-code> instead.
+
+3. Download this repository and install its dependencies:
+
+   ```bash
+   git clone https://github.com/Transformaiton/jarvis.git
+   cd jarvis
+   npm install
+   npm run setup
+   ```
+
+   `npm run setup` only prints a check. It does not install anything and it does not change your machine. You want a Node 20+ line and a line that Claude was found.
+
+4. Start Jarvis:
+
+   ```bash
+   npm start
+   ```
+
+   That starts the bridge and the page together. Open **http://localhost:5173** in Chrome or Edge, click **INITIALISE**, allow the microphone, and say **“Hey Jarvis.”**
+
+Platform notes, the two-terminal layout, and optional keys are in [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Quick start
 
-First, install, then start it:
+After the steps above:
 
-```bash
-npm install
-npm start          # runs the brain and the face together
-```
+1. Confirm the terminal shows the bridge listening on `ws://127.0.0.1:8787`, with **account connectors off** and **writes disabled**.
+2. In the browser, click **INITIALISE** (or clap, once the microphone is allowed).
+3. Wait through the boot animation. The lines such as `MOUNT F:/BACKUP/GHOST` are a scripted display. They do not mount a disk.
+4. When the status reads **STANDBY — SAY “HEY JARVIS”**, say that, then your question. Or press **Space** and talk without the wake word.
+5. Press **Esc** to stand down. Press **D** if something is silent. Press **T** for a spoken audio test that does not call the model.
 
-Then open the URL it prints (http://localhost:5173) in **Chrome**, click **INITIALISE**, and say **“Hey Jarvis”**.
+Day-to-day controls, the permission switches, and every setting are in [docs/USAGE.md](docs/USAGE.md).
 
-Prefer two terminals? Run them separately instead:
+![Boot animation: the name J.A.R.V.I.S. inside reticle rings. The status bar and boot log are part of the animation.](docs/images/boot-name.png)
 
-```bash
-npm install
-```
+*The boot log is drawn by the page. It is not a record of your files.*
 
-Terminal 1 — the brain:
+## Safety before you connect mail or a calendar
 
-```bash
-npm run bridge
-```
+Jarvis can act only through tools you have already given Claude. Two switches decide how far that goes, and both start off.
 
-Terminal 2 — the face:
-
-```bash
-npm run dev
-```
-
-Then open the app in a **real Chrome or Edge window**:
-
-```bash
-open http://localhost:5173
-```
-
-Click **INITIALISE**, allow the microphone when asked, and say **"Hey Jarvis"**.
-
-> It has to be a real browser window. Embedded preview panes block the
-> microphone, so JARVIS will look perfectly alive and simply never respond.
-
----
-
-## How it works
-
-JARVIS is two processes. The browser is the face and the voice; the bridge is
-the brain and the hands.
-
-```
-  ┌─ browser (the face) ───────────────┐        ┌─ bridge (the brain) ─────────────┐
-  │  "Hey Jarvis" wake word            │        │  Node · bridge/server.mjs        │
-  │  local VAD  →  speech to text      │   ws   │  Claude Agent SDK                │
-  │  reactor UI (Three.js + GLSL)      │◄─────► │   = Claude Code, headless        │
-  │  text to speech                    │  8787  │  spawns your MCP servers         │
-  │  heads-up display                  │        │  permission gate (decideTool)    │
-  └────────────────────────────────────┘        └──────────────────────────────────┘
-```
-
-Everything you see and hear happens in the browser. The bridge is a single Node
-process (`bridge/server.mjs`) that runs the **Claude Agent SDK**
-(`@anthropic-ai/claude-agent-sdk`) — this spawns the real `claude` CLI as a child
-process, so **the brain literally is Claude Code, headless.** They talk over a
-WebSocket (plus a few HTTP endpoints) on `ws://localhost:8787`.
-
-**Why a bridge at all?** A browser tab cannot spawn the local stdio MCP servers —
-`higgsfield`, `elevenlabs`, `android`, `playwright`, `exa`, `serper`, and the
-rest. The bridge can. And because it is the Agent SDK, it authenticates off your
-existing Claude Code login: no API key, billed to that same Claude account.
-
-**The model.** `claude-opus-5` at effort `medium` by default. Override with the
-`JARVIS_MODEL` and `JARVIS_EFFORT` environment variables. On startup the bridge
-prints its choice, e.g. `[jarvis] model claude-opus-5 · effort medium`.
-
-### The voice pipeline
-
-The loop is designed so that nothing silently dies and barge-in feels natural.
-
-- **Detection is local.** An energy-based voice-activity detector
-  (`src/lib/vad.ts`) decides when you are speaking. It is instant, cannot quietly
-  fail, and is what makes **barge-in** work — speak while JARVIS is talking and he
-  stops.
-- **Transcription has two tiers, chosen automatically at boot.** The browser asks
-  the bridge `/health` and picks the best available:
-  - **ElevenLabs key present** → ElevenLabs Scribe, via the bridge `/stt` endpoint.
-  - **Nothing configured** → the browser's own `SpeechRecognition` (Chrome/Edge),
-    guarded by a heartbeat so it recovers when Chrome throttles it.
-- **Speaking** uses the **ElevenLabs voice when a key is present**, and the
-  browser's `speechSynthesis` otherwise. If a cloud call fails it falls back to
-  the browser voice, and if the OS voice itself is broken it latches over to the
-  cloud voice.
-
-So it works with no keys and auto-upgrades when a key appears — there is no flag
-to set. Capability detection lives in `src/lib/capabilities.ts`, which probes the
-bridge's `GET /health` (returning `{ ok, tts, stt }`, both tracking the
-ElevenLabs key) once at boot and picks the engines.
-
----
-
-## What JARVIS can do
-
-Beyond answering, JARVIS reaches every MCP server in your Claude Code
-configuration, and can drive his own interface.
-
-### Your tools
-
-Every server in your `~/.claude.json` is handed to the SDK explicitly, or only the
-ones you name in `JARVIS_MCP_SERVERS`. Depending on what you have installed, that
-is roughly:
-
-- **Web & search** — `exa`, `serper`, `serpapi`
-- **Images & video** — `higgsfield`, `openrouter-image`, `palmier-pro`
-- **Voice** — `elevenlabs`
-- **Your phone** — `android`
-- **The browser** — `playwright`
-
-A few things you can say:
-
-- *"What's happening in AI this week?"*
-- *"Generate an image of the Mark VII suit."*
-- *"Take a screenshot of my phone."*
-- *"Open my GitHub notifications."*
-
-> **Note on account connectors.** Servers you added through your **claude.ai
-> account** (mail, drive, calendar and other account connectors) are not in `~/.claude.json`,
-> but the CLI fetches them on its own and they join the session from the second
-> turn. The bridge keeps them out by default; set `JARVIS_ACCOUNT_CONNECTORS=1`
-> to let them in, and `JARVIS_MCP_SERVERS` to choose which `~/.claude.json`
-> servers JARVIS gets.
-
-### JARVIS controls the interface
-
-He drives the UI through MCP tools the bridge exposes:
-
-- `ui_theme` — accent, background, per-phase colours
-- `ui_reactor` — colour, scale, intensity, spin, and style (`ring` | `sphere` | `wire`), visibility
-- `ui_orbit` — put images in orbit around the reactor
-- `ui_chrome` — show or hide rails, transcript, badges
-- `ui_effect` — `glitch` | `pulse` | `scan` | `shake` | `flash`
-- `ui_screen` — clear
-- `ui_reset` — back to defaults
-
-So *"make it red, hide the systems list, put that render in orbit"* is a spoken
-command.
-
-### The heads-up display
-
-JARVIS authors panels with a `display` tool against a fixed `.hud-*` design
-system. The browser sanitises the markup (DOMPurify, a class allowlist and a
-strict CSP) before rendering. Rich media works — images, `<video>`, and
-YouTube/Vimeo embeds. Remote images and video are fetched **server-side** through
-the bridge (`/img` and `/media`, both SSRF-guarded), so hotlink-blocked news
-thumbnails still appear and the page never beacons your IP to a host the model
-chose.
-
----
-
-## Controls
-
-| Key / phrase | Does |
-|---|---|
-| **"Hey Jarvis"** | Wake him |
-| **Space** | Talk without the wake word |
-| Just speak | Interrupt him mid-sentence (barge-in) |
-| **V** | Cycle the browser voice |
-| **Escape** | Stand down |
-| **D** | Live diagnostics panel |
-| **T** | One-line audio self-test |
-
----
-
-## The boot sequence
-
-Power-up plays a four-beat Iron Man start-up (`src/ui/Boot.tsx`): an
-"INITIATING SYSTEM" status bar with a segmented progress bar and boot log; then
-concentric reticle rings resolving into "J.A.R.V.I.S"; then a suit schematic;
-then the triangular arc reactor lighting up — with a start-up sound under it
-(`public/audio/boot-music.mp3`).
-
----
-
-## Configuration
-
-Everything is optional in bridge mode. Frontend settings live in `.env.local`
-(copy `.env.example`); bridge settings are environment variables.
-
-### Bridge
-
-| Variable | Default | Effect |
+| Switch | Default | What changes when you turn it on |
 |---|---|---|
-| `JARVIS_BRIDGE_PORT` | `8787` | Port for the WebSocket + HTTP endpoints |
-| `JARVIS_BRIDGE_HOST` | `127.0.0.1` | Interface to listen on. Any other address puts the agent on your network |
-| `JARVIS_ALLOWED_HOSTS` | none | Extra hostnames the bridge answers to; a request for any other name gets a 403 |
-| `JARVIS_MODEL` | `claude-opus-5` | Model to run |
-| `JARVIS_EFFORT` | `medium` | Reasoning effort |
-| `JARVIS_ALLOW_WRITES` | off | `1` allows effectful tools (see below) |
-| `JARVIS_MCP_SERVERS` | all configured | Comma-separated `~/.claude.json` servers to pass on; empty passes none |
-| `JARVIS_ACCOUNT_CONNECTORS` | off | `1` lets your claude.ai account's connectors join the session |
-| `JARVIS_DISABLE` | none | Comma-separated capabilities to leave out: `browser`, `camera`, `interface` |
-| `JARVIS_ALLOWED_ORIGINS` | local dev | Extra WebSocket origins to accept |
-| `JARVIS_ALLOW_NO_ORIGIN` | off | Accept connections with no `Origin` header |
-| `JARVIS_WORKSPACE` | `~/.jarvis/workspace` | The agent's working directory; file tools are confined to it and the temp directory |
-| `JARVIS_FILE_ROOTS` | none | Extra folders the file tools and the `/file` endpoint may use |
-| `JARVIS_KEEP_TRANSCRIPTS` | off | `1` keeps the SDK's session transcripts in `~/.claude/projects` |
-| `JARVIS_CLAUDE_EXECUTABLE` | bundled CLI | Run the agent through this executable instead, e.g. a sandbox wrapper that execs the real CLI |
-| `JARVIS_CHROME_PIPE` | none | WSL only: the Windows pipe name the browser relay connects to |
-| `JARVIS_DEBUG` | off | `1` logs every agent message to the bridge terminal, answer text and tool calls included |
-| `JARVIS_VOICE_ID` | none | ElevenLabs voice id |
-| `ELEVENLABS_API_KEY` | none | Optional; enables the ElevenLabs voice + Scribe |
+| `JARVIS_ACCOUNT_CONNECTORS=1` | Off | Mail, drive, calendar, and the other connectors on your Claude account may join the session. Read-style tools (list, get, search) can run. |
+| Writes (`npm run bridge:writes`, `npm start -- --writes`, or `JARVIS_ALLOW_WRITES=1`) | Off | Send, delete, update, create, pay, tap, and a shell. The shell can reach anything your computer user can reach. |
 
-### Frontend (`.env.local`)
+Leave both off while you learn the voice. Turn connectors on when you want it to *look*. Turn writes on only when you are willing for a misheard sentence to *change* something, including sending mail or editing a calendar. The product does not pop a yes/no dialog in the middle of a sentence. The decision is the switch you set before you start the bridge.
 
-| Variable | Effect |
-|---|---|
-| `VITE_BACKEND` | `bridge` (default) or `direct` |
-| `VITE_BRIDGE_URL` | Where to reach the bridge |
-| `VITE_TTS_ENGINE` | `system` or `kokoro` |
-| `VITE_KOKORO_VOICE` | Voice for the Kokoro engine |
-| `VITE_USE_ELEVENLABS` | Force the ElevenLabs voice on |
-| `VITE_ANTHROPIC_API_KEY` | Direct mode only |
+A few boundaries that stay in place either way:
 
-### Adding an ElevenLabs key
+- The bridge listens on `127.0.0.1` only. Putting it on a LAN address (`JARVIS_BRIDGE_HOST`) exposes the agent to your network. Put your own login in front of it before you do that.
+- File tools stay inside `~/.jarvis/workspace`, the temp directory, and any folders in `JARVIS_FILE_ROOTS`. Paths that hold credentials, including `~/.ssh`, `~/.claude`, and `.env` files, are refused.
+- Session transcripts are not written unless `JARVIS_KEEP_TRANSCRIPTS=1`.
+- Anything the model reads, including a message it fetched, is part of the prompt sent to Anthropic.
 
-You do not have to touch a flag. Either:
+The longer version, with the exact commands, is in [docs/USAGE.md](docs/USAGE.md#mail-calendars-and-other-actions).
 
-- Set `ELEVENLABS_API_KEY` on the bridge before starting it, **or**
-- Add the key to your `elevenlabs` MCP server's env in `~/.claude.json` — the
-  bridge reads it from there too.
+## Troubleshooting and FAQ
 
-Either way, `/health` starts reporting the capability, the browser picks it up on
-the next boot, and both the voice and transcription upgrade automatically.
+**He cannot hear me, or I cannot hear him.** Use Chrome or Edge in a normal window, and allow the microphone. Press **D**. The panel says whether the recogniser is hearing you and whether speech produced sound. Press **T** for a one-line audio test that never calls Claude.
 
----
+![Diagnostics panel open over the reactor. Listening reports audio-capture because this capture had no working microphone.](docs/images/diagnostics.png)
 
-## Enabling actions
+*This panel is the real **D** screen. The red “not hearing you” and `audio-capture` lines are from the capture environment, which had no usable microphone. On your machine, after you allow the microphone, listening should show words as you speak.*
 
-The tool gate starts **read-only**. Search, generation and lookups run freely;
-anything effectful — send, tap, delete, install, pay — is denied. Voice is a poor
-interface for a confirmation dialog, so the decision is made ahead of time, in
-`decideTool()` in `bridge/policy.mjs`. The bridge sets
-`settingSources: []`, which makes its own gate the only authority — filesystem
-settings and any global `bypassPermissions` cannot override it.
+**The page says it cannot reach the bridge.** The brain is not running, or something else has port 8787. Start `npm start` or `npm run bridge`, and read the terminal. If the port is taken, the bridge prints that and exits. It only answers `localhost`, `127.0.0.1`, and `[::1]` unless you set `JARVIS_ALLOWED_HOSTS`.
 
-A `PreToolUse` hook applies that policy to every call, including the reads the
-Claude Code CLI would otherwise approve by itself. In read-only mode the agent
-has no shell, and its file tools reach only its workspace (`~/.jarvis/workspace`),
-the temp directory and any folders in `JARVIS_FILE_ROOTS`. Paths that hold
-credentials, such as `~/.ssh`, `~/.claude` and `.env` files, stay refused even
-inside those folders.
+![Standby screen with a red error: the page cannot reach ws://localhost:8787](docs/images/bridge-unreachable.png)
 
-To allow effectful tools (phone, browser driving, sending), run the bridge this
-way instead:
+*Captured with the page running and the bridge stopped, which is the usual cause of this message.*
 
-```bash
-npm run bridge:writes
-```
+**It talks, but it will not open my inbox or calendar.** Connectors are off by default. Attach them in your Claude account, restart the bridge with `JARVIS_ACCOUNT_CONNECTORS=1`, and ask again. Sending or changing an event also needs writes.
 
-The script passes `--writes` to the bridge, so it works in Windows `cmd` and
-PowerShell too. With `npm start`, use `npm start -- --writes`. Writes add `Bash`,
-`Write`, `Edit` and `NotebookEdit` to the agent's tools. The file tools stay
-inside the same folders; the shell can reach anything your user account can.
+**It refused to send, delete, or click.** That is the default gate. Use `npm run bridge:writes` only after you have read the safety section.
 
-> Read `decideTool()` before you do. *"Hey Jarvis, clean up my downloads folder"*
-> means something rather different with writes enabled.
+**Browser control is unavailable.** Open Chrome with the Claude extension signed in, then ask again. You do not need to restart the bridge. On Windows the bridge looks for the extension’s named pipe on its own. Under WSL, open the page at http://127.0.0.1:5173 if `localhost` is slow.
 
----
+**`npm run setup` says the Claude CLI is missing.** Install Claude Code, run `claude`, and finish login. The bridge has nothing to think with until that login exists.
 
-## Troubleshooting
+**Do I need a GPU, an OpenAI key, or a Picovoice key?** No. The model runs on Anthropic’s side. The default voice and wake word use the browser. Picovoice is not part of the running wake-word loop.
 
-**I can't hear him, or he can't hear me.** Press **D** for the diagnostics panel
-— it states plainly whether he is hearing you and whether he is producing sound.
-Press **T** for a one-line audio self-test.
+More cases are in [docs/USAGE.md](docs/USAGE.md#troubleshooting).
 
-**No voice at all.** You must be in **Chrome or Edge**, in a **real browser
-window** (not an embedded preview), and you must have **allowed the microphone**.
+## Built and supported by Transformaiton.com
 
-**Bridge not reachable.** Check that `npm run bridge` is still running in its
-terminal, and that nothing else is holding port `8787`. If the port is taken,
-the bridge says so in one line at startup and exits. It listens on `127.0.0.1`
-only. Reaching it from another machine takes `JARVIS_BRIDGE_HOST` and
-`JARVIS_ALLOWED_HOSTS`, and your own authentication in front of it first.
+Transformaiton.com is an AI consultancy for small businesses. We share tools like this one with our customers and we support the copy in this repository.
 
-**Browser control on Windows.** The bridge finds the Claude extension's named
-pipe, `\\.\pipe\claude-mcp-browser-bridge-<user>`, by itself. If the boot log
-says the extension is not running, open Chrome with the extension signed in.
-Each browser request looks for the pipe again, so the bridge does not need a
-restart.
+- Website: <https://transformaiton.com/>
+- Email: <info@transformaiton.com>
+- GitHub: <https://github.com/Transformaiton>
 
-**Running the bridge in WSL, with Chrome on Windows.** Browser control works:
-the Windows native host exposes a named pipe rather than a Unix socket, and the
-bridge reaches it through a short PowerShell relay (WSL interop must be on,
-which it is by default). Open the app at `http://127.0.0.1:5173` if
-`localhost` is slow to load — Windows tries IPv6 loopback first, and WSL does
-not forward it.
+Write to us if the install on a customer machine fails, or if you want help deciding whether mail and calendar access is appropriate for your shop. Please do not send live API keys or mailbox passwords by email.
 
----
+## Credits and licence
 
-## Tests
+This software is MIT licensed. The copyright notice is in [LICENSE](LICENSE) and is included unchanged:
 
-`npm test` runs the bridge's tests with Node's built-in runner. They cover the
-network binding, the tool policy, the MCP server allowlist and the WSL browser
-relay, which runs only under WSL. The network and allowlist tests start the
-bridge on a random loopback port, and none of the tests opens an agent session.
+> Copyright (c) 2026 Aditya Dewaskar
 
----
+The original project is <https://github.com/adewaskar/jarvis> by Aditya Dewaskar. Transformaiton.com is not affiliated with, endorsed by, or sponsored by Aditya Dewaskar or that project. We maintain this public copy for our customers under the MIT licence, which requires us to keep that copyright and permission notice with the software.
 
-## Security
+The boot and background tracks in `public/audio/` are by Kevin MacLeod (incompetech.com), under Creative Commons Attribution 4.0. Attribution and the track list are in [public/audio/CREDITS.md](public/audio/CREDITS.md).
 
-The bridge's defences live in `bridge/server.mjs` and `bridge/policy.mjs`:
+The interface is an original heads-up display. It is not a product of, or endorsed by, the owners of the film it visually recalls.
 
-- It listens on `127.0.0.1` and answers only requests addressed to `localhost`,
-  `127.0.0.1` or `[::1]`, which blocks DNS rebinding.
-- The WebSocket accepts only local dev origins (add more with
-  `JARVIS_ALLOWED_ORIGINS`).
-- `/file`, `/img` and `/media` validate the scheme, confine to allowed roots,
-  resolve the real path, and refuse private and loopback addresses (SSRF guard).
-- The tool gate (`decideTool`) is default-deny for effectful MCP tools.
-- A `PreToolUse` hook enforces the tool policy on every call. File tools stay
-  inside the workspace, the temp directory and `JARVIS_FILE_ROOTS`, and
-  `WebFetch` cannot reach loopback, LAN or cloud metadata addresses.
-- claude.ai account connectors stay out of the session unless
-  `JARVIS_ACCOUNT_CONNECTORS=1`, and `JARVIS_MCP_SERVERS` narrows which
-  `~/.claude.json` servers the agent gets.
-- Session transcripts are written to `~/.claude/projects` only when
-  `JARVIS_KEEP_TRANSCRIPTS=1`.
-- `JARVIS_DISABLE` removes browser control, the camera or the interface tools
-  entirely, and `JARVIS_CLAUDE_EXECUTABLE` can run the agent inside a sandbox
-  wrapper.
-- A strict CSP in `index.html`; model-authored panel HTML is sanitised.
+Anthropic, Claude, Chrome, Edge, and ElevenLabs are products of their respective owners. Connecting to them uses your own accounts.
 
----
+## Modifications by Transformaiton.com
 
-## Credits & licence
+This public copy keeps the application behaviour of <https://github.com/adewaskar/jarvis>. Our changes are the customer documentation you are reading:
 
-MIT.
+- This README, rewritten for small-business operators.
+- [docs/INSTALL.md](docs/INSTALL.md) and [docs/USAGE.md](docs/USAGE.md).
+- Screenshots in `docs/images/`, taken from this copy while the page and the bridge were running.
+- A comment in `.env.example`: the bridge’s default reasoning effort is `high`, matching `bridge/server.mjs`. The previous comment said `medium`.
 
-The boot sound and any tracks in `public/audio/` ship with the project for the
-demo. If you go on to monetise something built on this, clearing the rights to
-that audio is your responsibility.
+No tool gate, prompt, model default, or voice path was changed.
